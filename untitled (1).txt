@@ -1,0 +1,338 @@
+                                          train.py
+                                          
+# src/train.py
+import pandas as pd
+from sklearn.feature_extraction.text import TfidfVectorizer
+from sklearn.linear_model import LogisticRegression
+from sklearn.pipeline import Pipeline
+from sklearn.model_selection import train_test_split
+from sklearn.metrics import classification_report, accuracy_score, confusion_matrix
+import joblib
+from preprocess import clean_text
+
+def load_data(path):
+    df = pd.read_csv(path)
+    # Expected columns: 'text' and 'label' (label: 0=real, 1=fake) — adjust if different
+    # If dataset has title + text, you can combine: df['content'] = df['title'] + " " + df['text']
+    if 'text' not in df.columns:
+        raise ValueError("CSV must have 'text' column")
+    if 'label' not in df.columns:
+        # try to map 'label' from 'label' text like 'FAKE'/'REAL'
+        if 'label' in df.columns:
+            pass
+        else:
+            raise ValueError("CSV must have 'label' column (0/1 or FAKE/REAL)")
+    return df
+
+def main():
+    df = load_data("../data/train.csv")
+    df['clean'] = df['text'].astype(str).apply(clean_text)
+    X = df['clean']
+    y = df['label'].map(lambda x: 1 if str(x).lower() in ['fake','1','true'] else 0)
+
+    X_train, X_val, y_train, y_val = train_test_split(X, y, test_size=0.15, random_state=42, stratify=y)
+
+    pipeline = Pipeline([
+        ('tfidf', TfidfVectorizer(max_features=20000, ngram_range=(1,2))),
+        ('clf', LogisticRegression(max_iter=1000))
+    ])
+
+    pipeline.fit(X_train, y_train)
+
+    preds = pipeline.predict(X_val)
+    print("Accuracy:", accuracy_score(y_val, preds))
+    print(classification_report(y_val, preds))
+    print("Confusion Matrix:\n", confusion_matrix(y_val, preds))
+
+    joblib.dump(pipeline, "../models/tfidf_lr_model.joblib")
+    print("Saved model to ../models/tfidf_lr_model.joblib")
+
+if __name__ == "__main__":
+    main()
+
+
+
+
+
+                                          train_model.py
+         import pandas as pd
+import re
+from sklearn.feature_extraction.text import TfidfVectorizer
+from sklearn.linear_model import LogisticRegression
+from sklearn.model_selection import train_test_split
+import pickle
+
+def clean(x):
+    x = str(x).lower()
+    x = re.sub(r"http\S+|www\S+", "", x)
+    x = re.sub(r"[^a-zA-Z ]", " ", x)
+    x = re.sub(r"\s+", " ", x)
+    return x.strip()
+
+df1 = pd.read_csv("True.csv")
+df2 = pd.read_csv("Fake.csv")
+
+df1["label"] = "REAL"
+df2["label"] = "FAKE"
+
+df = pd.concat([df1, df2]).sample(frac=1).reset_index(drop=True)
+
+df["text"] = df["text"].apply(clean)
+
+
+X = df["text"]
+y = df["label"]
+
+
+vectorizer = TfidfVectorizer(
+    max_features=15000,
+    ngram_range=(1,2),
+    sublinear_tf=True
+)
+
+X_vec = vectorizer.fit_transform(X)
+
+model = LogisticRegression(max_iter=400, class_weight="balanced")
+model.fit(X_vec, y)
+
+pickle.dump(model, open("model.pkl", "wb"))
+pickle.dump(vectorizer, open("vectorizer.pkl", "wb"))
+
+print("✔ Model training done — HIGH ACCURACY version saved!")
+
+
+
+
+                                             combine_dataset.py
+                                             
+                                             
+import pandas as pd
+
+# CSV files padho
+fake = pd.read_csv("Fake.csv")
+true = pd.read_csv("True.csv")
+
+# Label add karo
+fake["label"] = 0   # 0 = Fake news
+true["label"] = 1   # 1 = Real news
+
+# Combine both datasets
+df = pd.concat([fake, true], axis=0)
+df = df.sample(frac=1).reset_index(drop=True)
+
+# Save as new CSV
+df.to_csv("fake_or_real_news.csv", index=False)
+
+print("✅ Dataset successfully combined and saved as fake_or_real_news.csv")
+
+
+                                                           app.py
+                                                           
+                                                           
+from flask import Flask, render_template, request
+import pickle
+
+app = Flask(__name__)
+
+# Load model
+model = pickle.load(open("model.pkl", "rb"))
+vectorizer = pickle.load(open("vectorizer.pkl", "rb"))
+
+@app.route('/')
+def home():
+    return render_template('index.html')
+
+@app.route('/predict', methods=['POST'])
+def predict():
+    news = request.form['news']
+    transformed = vectorizer.transform([news])
+    prediction = model.predict(transformed)[0]
+    
+    return render_template("index.html", prediction_text=f"Prediction: {prediction}")
+
+if __name__ == '__main__':
+    app.run(debug=True)
+
+                                                fake_news_model.py
+                                                
+  import pandas as pd
+import numpy as np
+from sklearn.model_selection import train_test_split
+from sklearn.feature_extraction.text import TfidfVectorizer
+from sklearn.linear_model import PassiveAggressiveClassifier
+from sklearn.metrics import accuracy_score
+import joblib
+import nltk
+
+nltk.download('punkt')
+
+# 🔹 Dataset load karo
+# Tum "news.csv" file use karoge (kaggle ya internet se)
+df = pd.read_csv("news.csv")
+
+# 🔹 Data check
+print("Dataset shape:", df.shape)
+print(df.head())
+
+# 🔹 Text aur label split
+X = df['text']
+y = df['label']
+
+# 🔹 Split data into training and test set
+X_train, X_test, y_train, y_test = train_test_split(X, y, test_size=0.2, random_state=7)
+
+# 🔹 TF-IDF Vectorizer
+vectorizer = TfidfVectorizer(stop_words='english', max_df=0.7)
+
+tfidf_train = vectorizer.fit_transform(X_train)
+tfidf_test = vectorizer.transform(X_test)
+
+# 🔹 Model
+pac = PassiveAggressiveClassifier(max_iter=50)
+pac.fit(tfidf_train, y_train)
+
+# 🔹 Prediction & Accuracy
+y_pred = pac.predict(tfidf_test)
+score = accuracy_score(y_test, y_pred)
+print(f"Accuracy: {round(score*100,2)}%")
+
+# 🔹 Save model & vectorizer
+joblib.dump(pac, "model.pkl")
+joblib.dump(vectorizer, "vectorizer.pkl")
+
+print("✅ Model & Vectorizer saved successfully!")
+
+
+
+                                                        index.html
+                                                        
+<!DOCTYPE html>
+<html>
+<head>
+    <title>Fake News Detector</title>
+    <style>
+        body { font-family: Arial; background:#eee; }
+        .box {
+            width: 400px; margin: auto; margin-top: 70px;
+            background: white; padding: 25px;
+            border-radius: 10px; box-shadow: 0 0 10px #888;
+        }
+        textarea { width: 100%; height: 130px; padding: 10px; }
+        button { width:100%; padding:10px; background:blue; color:white; border:none; }
+        .result { margin-top:20px; padding:10px; background:#dff0d8; border-radius:5px; }
+    </style>
+</head>
+<body>
+
+<div class="box">
+    <h2>📰 Fake News Detector</h2>
+
+    <form method="POST" action="/predict">
+        <textarea name="news" placeholder="Enter news text here..."></textarea>
+        <br><br>
+        <button type="submit">Check News</button>
+    </form>
+
+    {% if prediction_text %}
+    <div class="result">{{ prediction_text }}</div>
+    {% endif %}
+</div>
+
+</body>
+</html>
+
+
+
+
+                                                  preprocess.py
+                                                  
+import re
+import nltk
+from nltk.corpus import stopwords
+from nltk.stem.porter import PorterStemmer
+
+nltk.download('stopwords')
+stop_words = set(stopwords.words("english"))
+stemmer = PorterStemmer()
+
+def clean_text(text):
+    text = re.sub('[^a-zA-Z]', ' ', text)
+    text = text.lower()
+    words = text.split()
+    words = [stemmer.stem(w) for w in words if w not in stop_words]
+    return ' '.join(words)
+
+
+
+
+
+                                                            train_pipeline.py
+
+
+
+
+import pandas as pd
+import joblib
+from sklearn.model_selection import train_test_split
+from sklearn.linear_model import LogisticRegression
+from sklearn.metrics import classification_report, accuracy_score
+from sklearn.pipeline import Pipeline
+from sklearn.feature_extraction.text import TfidfVectorizer
+from preprocess import clean_text
+
+# ------------ LOAD DATASET -------------
+# IMPORTANT: Change dataset name if needed
+# Example datasets in your folder:
+# Fake.csv
+# True.csv
+# fake_or_real_news.csv
+
+df = pd.read_csv("fake_or_real_news.csv")   # <-- yaha apna dataset name daalo
+
+# ------------ CLEAN LABELS -------------
+df["label"] = df["label"].astype(str).str.lower().map({
+    "fake": 0,
+    "real": 1,
+    "0": 0,
+    "1": 1
+})
+
+if df["label"].isnull().sum() > 0:
+    print("⚠ ERROR: Label column is not mapped correctly.")
+    print("Please check column names & values.")
+    exit()
+
+# ------------ CLEAN TEXT -------------
+df["text"] = df["text"].astype(str).apply(clean_text)
+
+# ------------ TRAIN-TEST SPLIT -------------
+X_train, X_test, y_train, y_test = train_test_split(
+    df["text"],
+    df["label"],
+    test_size=0.2,
+    stratify=df["label"],
+    random_state=42
+)
+
+# ------------ BUILD PIPELINE (TF-IDF + MODEL) -------------
+pipeline = Pipeline([
+    ("tfidf", TfidfVectorizer(max_features=15000, ngram_range=(1,2), sublinear_tf=True)),
+    ("clf", LogisticRegression(max_iter=1000, class_weight="balanced"))
+])
+
+# ------------ TRAIN MODEL -------------
+pipeline.fit(X_train, y_train)
+
+# ------------ PREDICT & ACCURACY -------------
+pred = pipeline.predict(X_test)
+
+print("\nModel Accuracy:", accuracy_score(y_test, pred))
+print("\nClassification Report:\n", classification_report(y_test, pred))
+
+# ------------ SAVE MODEL -------------
+joblib.dump(pipeline, "models/pipeline.joblib")
+print("\n✔ Model saved at: models/pipeline.joblib")
+
+
+
+
